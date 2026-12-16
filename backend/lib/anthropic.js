@@ -40,8 +40,8 @@ const client = new Anthropic({
   apiKey: process.env.ANTHROPIC_API_KEY,
 });
 
-const MODEL = 'claude-sonnet-4-5';
-const MAX_TOKENS = 1024;
+const MODEL = 'claude-sonnet-5-5';
+const MAX_TOKENS = 1400;
 
 /**
  * Stream a response from Claude.
@@ -85,6 +85,8 @@ export async function streamChat({
     const stream = await client.messages.stream({
       model: MODEL,
       max_tokens: MAX_TOKENS,
+      thinking: { type: 'between_tools' },
+      output_config: { effort: 'low' },
       system: [
         {
           type: 'text',

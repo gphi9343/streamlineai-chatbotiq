@@ -139,14 +139,25 @@ export async function streamChat({
  * @param {number} params.max_tokens
  * @param {string|Array} [params.system] - optional system prompt
  * @param {Array<{role: string, content: string}>} params.messages
+ * @param {object} [params.thinking] - optional, passed through as sent
+ * @param {object} [params.output_config] - optional, passed through as sent
  * @returns {Promise<{ok: true, body: object} | {ok: false, error: object}>}
  */
-export async function proxyMessage({ model, max_tokens, system, messages }) {
+export async function proxyMessage({
+  model,
+  max_tokens,
+  system,
+  messages,
+  thinking,
+  output_config,
+}) {
   try {
     const body = await client.messages.create({
       model,
       max_tokens,
       ...(system ? { system } : {}),
+      ...(thinking ? { thinking } : {}),
+      ...(output_config ? { output_config } : {}),
       messages,
     });
     return { ok: true, body };

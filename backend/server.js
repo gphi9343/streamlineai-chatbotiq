@@ -198,7 +198,8 @@ app.get('/health', (_req, res) => {
 // route never calls getDeploymentByOrigin, so the /chat strict-reject does
 // not apply. Shared-generic endpoint (D1 Session 33 decision, Option 1).
 app.post('/free-tool-proxy', async (req, res) => {
-  const { model, max_tokens, system, messages } = req.body || {};
+  const { model, max_tokens, system, messages, thinking, output_config } =
+    req.body || {};
 
   // Validate required fields (mirrors Netlify proxy.js guard)
   if (!model || !max_tokens || !Array.isArray(messages) || messages.length === 0) {
@@ -214,7 +215,14 @@ app.post('/free-tool-proxy', async (req, res) => {
     );
   }
 
-  const result = await proxyMessage({ model, max_tokens, system, messages });
+  const result = await proxyMessage({
+    model,
+    max_tokens,
+    system,
+    messages,
+    thinking,
+    output_config,
+  });
 
   if (!result.ok) {
     // classifyAnthropicError already mapped status → structured shape.

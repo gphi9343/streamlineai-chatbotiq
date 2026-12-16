@@ -16,7 +16,15 @@
 // hard_guardrails wording — this sits alongside them as a safety net, not a
 // replacement.
 //
-// No same-turn organic-ask guard (removed — PR-13 smoke test): an earlier
+// Same-turn guard, complete asks only (added after the claude-sonnet-5-5
+// move): the newer model often writes the whole ask itself, word for word, so
+// always appending showed it twice in one reply. The append is now skipped
+// when the response already contains a COMPLETE ask: "leave your email" plus
+// the team following up, in one sentence (see COMPLETE_ASK_PATTERN). A bare
+// or partial mention of "email" still gets the append, which is what the
+// removed PR-13 guard below got wrong.
+//
+// Why the PR-13 guard was removed: an earlier
 // version skipped the append when the model's own response text already
 // contained the word "email", to avoid a doubled-up ask reading like
 // double-dipping. That guard was defeated by the exact failure mode this
@@ -28,9 +36,8 @@
 // append on the exact turn it was meant to guarantee. A false "already
 // asked" from unreliable model output is a functional failure; an
 // occasional cosmetic doubled-up ask (model says something ask-like, we
-// append the same fixed sentence right after) is not. Always append when
-// isEligibleForEmailAsk is true and emailAskAlreadySentThisSession is false,
-// full stop.
+// append the same fixed sentence right after) is not. So when in doubt, this
+// module still appends.
 //
 // Tag-based eligibility (not ID-based): matches any hit tagged "pricing" or
 // "quote", so the deferred crowding-candidate backlog rows (pricing-adjacent
@@ -38,21 +45,34 @@
 // seeded with the same tags.
 //
 // "Already asked this session" persistence: no schema migration for a
-// dedicated flag column — the fixed appended sentence is itself a perfect,
-// exact-match marker (it is never model-generated, so no fuzzy matching is
-// needed), and prior assistant message content is already fetched per turn
-// (V1.1 history architecture). A substring check against that history is
-// sufficient and avoids a schema change for this safety net.
+// dedicated flag column — prior assistant message content is already fetched
+// per turn (V1.1 history architecture), so checking it for a complete ask
+// (ours or the model's own) is sufficient and avoids a schema change.
 
 const EMAIL_ASK_TAGS = ['pricing', 'quote'];
 
 // Fixed, hardcoded, byte-identical every time it's appended — deliberately
-// not model-generated, so it's independent of sampling variance. Doubles as
-// its own "already appended" marker (see emailAskAlreadySentThisSession).
+// not model-generated, so it's independent of sampling variance. It matches
+// COMPLETE_ASK_PATTERN itself, so it also marks the session as asked.
 export const EMAIL_ASK_SENTENCE =
   "If you'd rather not fill in the whole form right now, you're welcome to " +
   'just leave your email here instead and the team can follow up directly ' +
   'with you.';
+
+// A complete ask, in one sentence: leave your email, and the team follows up.
+// [^.?!] keeps both halves in the same sentence.
+const COMPLETE_ASK_PATTERN =
+  /\bleave your email\b[^.?!]*\bteam\b[^.?!]*\bfollow(?:s|ing)? up\b/i;
+
+/**
+ * Whether a piece of assistant text already contains a complete email ask.
+ *
+ * @param {string} text
+ * @returns {boolean}
+ */
+export function containsCompleteEmailAsk(text) {
+  return typeof text === 'string' && COMPLETE_ASK_PATTERN.test(text);
+}
 
 /**
  * Whether this turn's retrieved KB hits qualify for the pricing email ask.
@@ -68,9 +88,8 @@ export function isEligibleForEmailAsk(hits) {
 }
 
 /**
- * Whether the fixed email-ask sentence already appears in an earlier
- * assistant message this session. Exact substring match — sufficient
- * because the appended text is a fixed literal, never model-generated.
+ * Whether a complete email ask already appears in an earlier assistant
+ * message this session, whether appended here or written by the model.
  *
  * @param {Array<{role: string, content: string}>} history - prior turns,
  *   oldest-first (does not include the current turn)
@@ -79,10 +98,7 @@ export function isEligibleForEmailAsk(hits) {
 export function emailAskAlreadySentThisSession(history) {
   if (!Array.isArray(history)) return false;
   return history.some(
-    m =>
-      m.role === 'assistant' &&
-      typeof m.content === 'string' &&
-      m.content.includes(EMAIL_ASK_SENTENCE)
+    m => m.role === 'assistant' && containsCompleteEmailAsk(m.content)
   );
 }
 
@@ -103,7 +119,7 @@ export function applyEmailAsk({ hits, history, responseText }) {
   const eligible = isEligibleForEmailAsk(hits);
   const alreadySent = emailAskAlreadySentThisSession(history);
 
-  if (!eligible || alreadySent) {
+  if (!eligible || alreadySent || containsCompleteEmailAsk(responseText)) {
     return { appended: false, suffix: '', text: responseText };
   }
 
